@@ -1,101 +1,144 @@
 import re
 import json
 import time
+from datetime import date
 import streamlit as st
 from pypdf import PdfReader
 from google import genai
 
 st.set_page_config(page_title="ClaimCheck for Patent Attorneys", page_icon="⚖️", layout="wide")
 
+# =====================================================================
+# SETTINGS YOU MAY WANT TO CHANGE
+# =====================================================================
 MODEL = "gemini-3.8-flash"
 
-# Feedback form links (change here if you want to use a different form)
-FEEDBACK_URL_APP = "https://forms.gle/T4ChooFoRWPUQiZt5"
-FEEDBACK_URL_PRIVACY = "https://forms.gle/7VxBbezkuuDiEWTs9"
+SUPPORT_URL = "https://buymeacoffee.com/vishnumenoc"          # tips (any amount)
+PRO_URL = "https://buymeacoffee.com/vishnumenoc/e/604147"     # 6-week Pro shop item
+FEEDBACK_URL = "https://forms.gle/T4ChooFoRWPUQiZt5"          # Google Form
+CONTACT_EMAIL = "vishnuvmenon44@gmail.com"
 
-# ---------- Look and feel: black and gold ----------
+# Optional background photo. Leave empty for the built-in drawing-sheet grid.
+# If you add one, paste a direct image link (ending in .jpg or .png) between the quotes.
+BG_IMAGE_URL = ""
+
+FREE_CHAR_LIMIT = 8000     # free version reads about the first 3 pages
+PRO_CHAR_LIMIT = 60000     # Pro reads the whole document
+
+# =====================================================================
+# LOOK AND FEEL: black and gold on a patent drawing sheet
+# =====================================================================
 CSS = (
     "<style>"
-    "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600&display=swap');"
-    ".block-container{padding-top:1.5rem;max-width:1200px;}"
-    ".hero{position:relative;overflow:hidden;background:radial-gradient(circle at 85% 20%,#3A2E0B 0%,#14110A 45%,#0A0A0A 100%);"
-    "border:1px solid #C9A227;border-radius:18px;padding:34px 40px;display:flex;align-items:center;"
-    "justify-content:space-between;gap:24px;margin-bottom:20px;"
-    "box-shadow:0 8px 24px rgba(0,0,0,0.35);}"
-    ".hero-text{max-width:700px;}"
-    ".badge{display:inline-block;font-family:'Poppins',sans-serif;background:linear-gradient(90deg,#E6C34A,#B8901F);"
-    "color:#111;font-weight:600;font-size:0.72rem;letter-spacing:2px;padding:5px 14px;border-radius:20px;margin-bottom:14px;}"
-    ".title{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:2.7rem;line-height:1.1;"
-    "margin:0 0 10px 0;padding:0;color:#F5E6B3;}"
-    ".title span{background:linear-gradient(90deg,#F7DC6F,#C9A227);-webkit-background-clip:text;"
-    "-webkit-text-fill-color:transparent;}"
-    ".rule{width:90px;height:3px;background:linear-gradient(90deg,#E6C34A,transparent);border-radius:3px;margin:0 0 14px 0;}"
-    ".sub{font-family:'Poppins',sans-serif;font-weight:300;color:#D9D2BC;margin:0;padding:0;font-size:1.02rem;line-height:1.6;}"
-    ".cards{display:flex;gap:14px;margin-bottom:20px;flex-wrap:wrap;}"
-    ".card{flex:1;min-width:220px;border-radius:14px;padding:16px 18px;background:#FBF8EE;"
-    "border:1px solid #E9DDB0;border-top:4px solid #C9A227;color:#1A1A1A;font-family:'Poppins',sans-serif;}"
-    ".card h4{margin:0 0 6px 0;padding:0;font-size:1.02rem;font-weight:600;color:#14110A;}"
-    ".card p{margin:0;font-size:0.88rem;color:#4A4636;}"
-    "button[data-baseweb='tab']{font-size:1.02rem;font-weight:600;}"
-    ".stButton>button{background:#111;color:#E6C34A;border:1px solid #C9A227;border-radius:10px;"
+    "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Poppins:wght@300;400;500;600&display=swap');"
+    # page background: drawing-sheet grid
+    ".stApp{background-color:#F6F7F9;"
+    "background-image:radial-gradient(circle at 8% 4%,rgba(201,162,39,0.16),transparent 34%),"
+    "linear-gradient(rgba(16,42,67,0.055) 1px,transparent 1px),"
+    "linear-gradient(90deg,rgba(16,42,67,0.055) 1px,transparent 1px);"
+    "background-size:auto,28px 28px,28px 28px;}"
+    "header[data-testid='stHeader']{background:transparent;}"
+    ".block-container{padding-top:1.4rem;max-width:1150px;}"
+    "html,body,[class*='st-']{font-family:'Poppins',sans-serif;}"
+    # hero
+    ".hero{background:#0E0E0E;border:1px solid #C9A227;border-radius:18px;padding:32px 38px;"
+    "display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:22px;"
+    "box-shadow:0 10px 28px rgba(0,0,0,0.28);}"
+    ".hero-text{max-width:640px;}"
+    ".badge{display:inline-block;background:#C9A227;color:#111;font-weight:600;font-size:0.8rem;"
+    "padding:4px 13px;border-radius:20px;margin-bottom:14px;}"
+    ".title{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:2.6rem;line-height:1.12;"
+    "margin:0 0 12px 0;padding:0;color:#F5E6B3;}"
+    ".sub{color:#D9D2BC;margin:0 0 18px 0;padding:0;font-size:1.02rem;line-height:1.65;font-weight:300;}"
+    ".pills{display:flex;gap:10px;flex-wrap:wrap;}"
+    ".pill{display:inline-block;padding:9px 18px;border-radius:30px;font-weight:600;font-size:0.92rem;"
+    "text-decoration:none !important;border:1px solid #C9A227;}"
+    ".pill.solid{background:#C9A227;color:#111 !important;}"
+    ".pill.ghost{background:transparent;color:#F5E6B3 !important;}"
+    # tab chooser
+    ".pick{font-family:'Playfair Display',Georgia,serif;font-size:1.35rem;font-weight:600;color:#0E0E0E;margin:6px 0 2px 0;}"
+    ".pick-sub{color:#55607A;font-size:0.92rem;margin:0 0 10px 0;}"
+    "div[data-baseweb='tab-list']{gap:10px;background:#0E0E0E;padding:10px;border-radius:16px;"
+    "border:1px solid #C9A227;margin-bottom:10px;}"
+    "button[data-baseweb='tab']{background:rgba(255,255,255,0.07);border-radius:11px;padding:12px 20px;"
+    "height:auto;border:1px solid transparent;}"
+    "button[data-baseweb='tab'] *{color:#E9DFB8 !important;font-size:1.02rem;font-weight:600;margin:0;}"
+    "button[data-baseweb='tab']:hover{border-color:#C9A227;}"
+    "button[data-baseweb='tab'][aria-selected='true']{background:#C9A227;}"
+    "button[data-baseweb='tab'][aria-selected='true'] *{color:#111 !important;}"
+    "div[data-baseweb='tab-highlight'],div[data-baseweb='tab-border']{display:none;}"
+    ".lead{color:#2B3445;font-size:1.02rem;margin:4px 0 12px 0;}"
+    # inputs and buttons
+    "textarea,input{background:#FFFFFF !important;}"
+    ".stButton>button{background:#0E0E0E;color:#E6C34A;border:1px solid #C9A227;border-radius:10px;"
     "padding:0.55rem 1.4rem;font-weight:600;}"
     ".stButton>button:hover{background:#C9A227;color:#111;border:1px solid #C9A227;}"
-    ".footer{text-align:center;color:#7A7260;font-size:0.82rem;margin-top:30px;}"
-    "@media (max-width:700px){.hero{flex-direction:column;text-align:center;padding:26px 20px;}.title{font-size:2rem;}.rule{margin:0 auto 14px auto;}}"
+    ".stLinkButton a,a[data-testid^='stBaseLinkButton']{background:#0E0E0E !important;color:#E6C34A !important;"
+    "border:1px solid #C9A227 !important;border-radius:10px;font-weight:600;}"
+    ".stLinkButton a:hover,a[data-testid^='stBaseLinkButton']:hover{background:#C9A227 !important;color:#111 !important;}"
+    # Pro box and support box
+    ".probox{background:#0E0E0E;border:1px solid #C9A227;border-radius:14px;padding:16px 18px;color:#F1E8C6;margin-bottom:8px;}"
+    ".probox b{color:#F5E6B3;}"
+    ".probox div{font-size:0.9rem;line-height:1.55;}"
+    ".support{text-align:center;margin-top:34px;padding:24px 20px;border-radius:16px;background:#FFFFFF;"
+    "border:1px solid #D9C98A;}"
+    ".support h3{font-family:'Playfair Display',Georgia,serif;margin:0 0 8px 0;padding:0;color:#0E0E0E;font-size:1.5rem;}"
+    ".support p{color:#3B4458;margin:0 auto 14px auto;max-width:640px;line-height:1.65;}"
+    ".footer{text-align:center;color:#6B7280;font-size:0.82rem;margin-top:26px;}"
+    ".fb{position:fixed;left:16px;bottom:16px;z-index:9999;background:#0E0E0E;color:#E6C34A !important;"
+    "border:1px solid #C9A227;padding:10px 18px;border-radius:30px;font-weight:600;font-size:0.92rem;"
+    "text-decoration:none !important;box-shadow:0 4px 14px rgba(0,0,0,0.3);}"
+    "@media (max-width:760px){.hero{flex-direction:column;text-align:center;padding:26px 20px;}"
+    ".title{font-size:2rem;}.pills{justify-content:center;}}"
     "</style>"
 )
 
+if BG_IMAGE_URL:
+    CSS += (
+        "<style>.stApp{background-image:linear-gradient(rgba(246,247,249,0.92),rgba(246,247,249,0.92)),"
+        "url('" + BG_IMAGE_URL + "');background-size:cover;background-attachment:fixed;}</style>"
+    )
+
+# A patent-style drawing: a device with numbered parts, like a real patent figure
 SVG = (
-    "<svg width='190' height='140' viewBox='0 0 190 140' xmlns='http://www.w3.org/2000/svg'>"
-    "<rect x='18' y='12' width='88' height='116' rx='8' fill='#FBF8EE' stroke='#C9A227' stroke-width='2'/>"
-    "<rect x='18' y='12' width='88' height='22' rx='8' fill='#C9A227'/>"
-    "<text x='62' y='28' font-size='11' font-weight='bold' fill='#111' text-anchor='middle' font-family='Georgia,serif' letter-spacing='2'>PATENT</text>"
-    "<rect x='30' y='46' width='64' height='5' rx='2' fill='#2B2B2B'/>"
-    "<rect x='30' y='58' width='50' height='5' rx='2' fill='#8A7A3A'/>"
-    "<rect x='30' y='70' width='58' height='5' rx='2' fill='#8A7A3A'/>"
-    "<rect x='30' y='82' width='42' height='5' rx='2' fill='#8A7A3A'/>"
-    "<circle cx='80' cy='108' r='10' fill='#111'/>"
-    "<path d='M75 108 l4 4 l7 -8' fill='none' stroke='#E6C34A' stroke-width='3' stroke-linecap='round'/>"
-    "<circle cx='142' cy='46' r='22' fill='#E6C34A'/>"
-    "<circle cx='142' cy='46' r='22' fill='none' stroke='#FFF3B0' stroke-width='2' opacity='0.7'/>"
-    "<rect x='134' y='65' width='16' height='10' rx='3' fill='#8A7A3A'/>"
-    "<path d='M142 31 v-9 M124 37 l-7 -5 M160 37 l7 -5' stroke='#E6C34A' stroke-width='3' stroke-linecap='round'/>"
-    "<circle cx='148' cy='104' r='15' fill='none' stroke='#C9A227' stroke-width='8' stroke-dasharray='7 5'/>"
-    "<circle cx='148' cy='104' r='5' fill='#C9A227'/>"
-    "<circle cx='174' cy='88' r='9' fill='none' stroke='#F7DC6F' stroke-width='5' stroke-dasharray='5 4'/>"
+    "<svg width='230' height='150' viewBox='0 0 230 150' xmlns='http://www.w3.org/2000/svg'>"
+    "<rect x='8' y='8' width='150' height='134' rx='6' fill='#F9F7EE' stroke='#C9A227' stroke-width='1.5'/>"
+    "<rect x='34' y='42' width='98' height='62' rx='6' fill='none' stroke='#1A1A1A' stroke-width='2'/>"
+    "<circle cx='62' cy='73' r='14' fill='none' stroke='#1A1A1A' stroke-width='2'/>"
+    "<circle cx='62' cy='73' r='4' fill='#1A1A1A'/>"
+    "<line x1='76' y1='73' x2='90' y2='73' stroke='#1A1A1A' stroke-width='2'/>"
+    "<rect x='90' y='58' width='32' height='30' rx='3' fill='#EAD98F' stroke='#1A1A1A' stroke-width='2'/>"
+    "<text x='83' y='128' font-size='11' font-family='Georgia,serif' font-style='italic' fill='#1A1A1A' text-anchor='middle'>Fig. 1</text>"
+    "<path d='M128 46 L176 30' stroke='#B8901F' stroke-width='1.6' fill='none'/>"
+    "<text x='182' y='34' font-size='15' font-family='Georgia,serif' fill='#E6C34A'>10</text>"
+    "<path d='M54 61 L30 30' stroke='#B8901F' stroke-width='1.6' fill='none'/>"
+    "<text x='16' y='28' font-size='15' font-family='Georgia,serif' fill='#8A6A12'>12</text>"
+    "<path d='M122 80 L176 100' stroke='#B8901F' stroke-width='1.6' fill='none'/>"
+    "<text x='182' y='106' font-size='15' font-family='Georgia,serif' fill='#E6C34A'>14</text>"
     "</svg>"
 )
 
 HERO = (
     "<div class='hero'><div class='hero-text'>"
-    "<span class='badge'>FREE BETA</span>"
-    "<div class='title'>ClaimCheck <span>for Patent Attorneys</span></div>"
-    "<div class='rule'></div>"
-    "<p class='sub'>Catch claim errors early and understand office actions faster. "
-    "Use public patent text only while testing.</p></div>" + SVG + "</div>"
+    "<span class='badge'>Free while in beta</span>"
+    "<div class='title'>ClaimCheck for patent attorneys</div>"
+    "<p class='sub'>Check claims for antecedent basis and numeral errors, and get a clear summary of "
+    "office actions and Indian FERs. Please use public patent text only while testing.</p>"
+    "<div class='pills'>"
+    "<a class='pill solid' href='" + PRO_URL + "' target='_blank' rel='noopener'>Get Pro: 6 weeks for &#36;3</a>"
+    "<a class='pill ghost' href='" + SUPPORT_URL + "' target='_blank' rel='noopener'>Leave a tip</a>"
+    "</div></div>" + SVG + "</div>"
 )
 
-CARDS = (
-    "<div class='cards'>"
-    "<div class='card'><h4>📝 Antecedent basis</h4><p>Finds \"the\" or \"said\" terms that were never introduced with \"a\" or \"an\".</p></div>"
-    "<div class='card'><h4>🔢 Reference numerals</h4><p>Matches numerals in the claims with the description.</p></div>"
-    "<div class='card'><h4>📄 Office action summary</h4><p>Turns an examiner's letter into a clear table of rejections.</p></div>"
-    "</div>"
-)
+FLOAT_FEEDBACK = "<a class='fb' href='" + FEEDBACK_URL + "' target='_blank' rel='noopener'>Feedback</a>"
 
 st.markdown(CSS, unsafe_allow_html=True)
 st.markdown(HERO, unsafe_allow_html=True)
-st.markdown(CARDS, unsafe_allow_html=True)
-st.link_button("💬 Give feedback (3 minutes): tell me what's wrong or missing", FEEDBACK_URL_APP)
-st.markdown(
-    f"<a href='{FEEDBACK_URL_APP}' target='_blank' rel='noopener' "
-    "style='position:fixed;left:18px;bottom:18px;z-index:9999;background:#111;color:#E6C34A;"
-    "border:1px solid #C9A227;padding:10px 18px;border-radius:30px;font-weight:600;"
-    "text-decoration:none;box-shadow:0 4px 14px rgba(0,0,0,0.3);'>💬 Feedback</a>",
-    unsafe_allow_html=True,
-)
+st.markdown(FLOAT_FEEDBACK, unsafe_allow_html=True)
 
-# ---------- Checking logic ----------
+# =====================================================================
+# CLAIM CHECKING LOGIC
+# =====================================================================
 STOP = set("""of to for in on at by with from and or that which wherein comprising
 comprises having has is are be being configured coupled connected adapted operable
 arranged positioned disposed mounted attached when while whereby so as than into
@@ -138,9 +181,57 @@ def check_claim(text, introduced):
     return list(dict.fromkeys(problems))
 
 
-tab1, tab2, tab3, tab4 = st.tabs(["📝 Antecedent basis", "🔢 Reference numerals", "📄 Office action summary", "🔒 Privacy"])
+# =====================================================================
+# PRO ACCESS CODES  (kept in Streamlit Secrets, never in the code)
+# Secrets format:  PRO_CODES = "anna-4821:2027-01-12,raj-7730:2027-01-20"
+# Each code works until the date after the colon (year-month-day).
+# =====================================================================
+def load_codes():
+    codes = {}
+    try:
+        raw = str(st.secrets.get("PRO_CODES", ""))
+    except Exception:
+        raw = ""
+    for item in raw.split(","):
+        if ":" in item:
+            code, expiry = item.strip().split(":", 1)
+            codes[code.strip()] = expiry.strip()
+    return codes
+
+
+def check_code(code):
+    """Returns (is_pro, message). message is empty when there is nothing to say."""
+    code = (code or "").strip()
+    if not code:
+        return False, ""
+    expiry = load_codes().get(code)
+    if expiry is None:
+        return False, "This code is not recognised. Please check it and try again."
+    try:
+        if date.today() <= date.fromisoformat(expiry):
+            return True, ""
+    except ValueError:
+        pass
+    return False, "This code has expired."
+
+
+# =====================================================================
+# THE PAGE
+# =====================================================================
+st.markdown("<div class='pick'>Choose a tool</div>"
+            "<div class='pick-sub'>Tap a tab below to switch between tools.</div>",
+            unsafe_allow_html=True)
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📝 Check claims",
+    "🔢 Check numerals",
+    "📄 Summarize office action",
+    "🔒 Privacy",
+])
 
 with tab1:
+    st.markdown("<p class='lead'>Paste your claims. ClaimCheck flags any \"the\" or \"said\" term that was never "
+                "introduced with \"a\" or \"an\" (antecedent basis).</p>", unsafe_allow_html=True)
     claims_text = st.text_area("Claims (numbered 1., 2., 3. ...)", height=300, key="claims1")
     if st.button("Check claims"):
         claims = split_claims(claims_text)
@@ -159,6 +250,8 @@ with tab1:
                 st.success(f"Claim {n}: no problems found")
 
 with tab2:
+    st.markdown("<p class='lead'>Paste your claims and description. ClaimCheck matches the reference numerals "
+                "and flags numbers that are missing or named two different ways.</p>", unsafe_allow_html=True)
     st.write("Numerals in the claims must be in brackets, like: housing (10)")
     claims_text2 = st.text_area("Claims", height=200, key="claims2")
     desc_text = st.text_area("Description", height=200, key="desc2")
@@ -180,9 +273,30 @@ with tab2:
                     st.warning(f"Numeral {num} is named differently in the claims: {names}")
 
 with tab3:
-    st.warning("Free AI tiers may use your inputs to improve their models. "
-               "Upload PUBLIC office actions only.")
-    pdf = st.file_uploader("Upload an office action or FER (PDF)", type="pdf")
+    st.markdown("<p class='lead'>Upload a USPTO office action or an Indian First Examination Report (FER) as a PDF. "
+                "You get a short summary of the rejections and objections.</p>", unsafe_allow_html=True)
+    st.warning("Please upload PUBLIC documents only. Free AI tiers may use inputs to improve their models.")
+
+    left, right = st.columns([3, 2])
+    with right:
+        st.markdown(
+            "<div class='probox'><b>Free and Pro</b>"
+            "<div>Free: summarizes the first part of the document (about 3 pages).<br>"
+            "Pro: summarizes the whole document, for 6 weeks.</div></div>",
+            unsafe_allow_html=True,
+        )
+        st.link_button("Get Pro: 6 weeks for $3", PRO_URL, use_container_width=True)
+        code_input = st.text_input("Already have a Pro code?", type="password", key="procode")
+        is_pro, code_message = check_code(code_input)
+        if code_message:
+            st.error(code_message)
+        elif is_pro:
+            st.success("Pro is active. Your whole document will be summarized.")
+    with left:
+        pdf = st.file_uploader("Upload an office action or FER (PDF)", type="pdf")
+
+    limit = PRO_CHAR_LIMIT if is_pro else FREE_CHAR_LIMIT
+
     if pdf and st.button("Summarize office action"):
         reader = PdfReader(pdf)
         text = "\n".join((p.extract_text() or "") for p in reader.pages)
@@ -205,7 +319,7 @@ with tab3:
                 "Write each objection as one string that starts with its heading, for example "
                 "'Power of Attorney: (1) ... (2) ...'. "
                 "If something is missing, use an empty string.\n\n"
-                "DOCUMENT TEXT:\n" + text[:60000]
+                "DOCUMENT TEXT:\n" + text[:limit]
             )
             data = None
             used_model = ""
@@ -250,6 +364,14 @@ with tab3:
                          "Please try again in a few minutes.")
                 st.caption(f"Technical detail: {last_error}")
             else:
+                if len(text) > limit:
+                    if is_pro:
+                        st.warning("This document is very long, so only the first part was analyzed. "
+                                   "Check the original for anything later in the document.")
+                    else:
+                        st.info("Free version: only the first part of this document was summarized. "
+                                "Pro summarizes the whole document.")
+                        st.link_button("Get Pro: 6 weeks for $3", PRO_URL)
                 st.subheader("Summary")
                 st.write(data.get("application_number", ""))
                 st.write(data.get("summary", ""))
@@ -259,11 +381,13 @@ with tab3:
                 for o in data.get("objections", []):
                     st.write("- " + str(o))
                 st.caption(f"AI-generated using {used_model}. Always check against the original document.")
-                st.link_button("💬 Give feedback (3 minutes)", FEEDBACK_URL_APP)
+                with st.expander("Show the text the AI was given (to check against the summary)"):
+                    st.text(text[:limit])
+                st.link_button("Was this useful? Give feedback (3 minutes)", FEEDBACK_URL)
 
 with tab4:
     st.subheader("Privacy Policy and Terms of Use")
-    st.caption("Last updated: November 24, 2026")
+    st.caption("Last updated: November 29, 2026")
     st.markdown("""
 **ClaimCheck is in free beta. Please use public patent documents only. Do not enter or upload confidential, unpublished or client-privileged material.**
 
@@ -271,8 +395,8 @@ with tab4:
 ClaimCheck helps check patent claims and summarize examination reports. It is a drafting aid only. It is not legal advice, and no attorney-client relationship is created by using it.
 
 ### 2. What happens to the text you enter
-- **Antecedent basis and Reference numerals tabs:** your text is checked by rules inside this app. It is not sent to any AI service, and this app does not save it.
-- **Office action summary tab:** the text of the PDF you upload is sent to Google's Gemini API to produce the summary. During beta this uses a free service tier, under which Google may use inputs to improve its products. For this reason, upload only public documents.
+- **Check claims and Check numerals tabs:** your text is checked by rules inside this app. It is not sent to any AI service, and this app does not save it.
+- **Summarize office action tab:** the text of the PDF you upload is sent to Google's Gemini API to produce the summary. During beta this uses a free service tier, under which Google may use inputs to improve its products. For this reason, upload only public documents.
 
 ### 3. What this app stores
 - This app has no user accounts and does not save your pasted text, uploaded files or summaries.
@@ -282,14 +406,17 @@ ClaimCheck helps check patent claims and summarize examination reports. It is a 
 ### 4. Feedback form
 If you fill in the feedback form, your name, email, role, answers and any optional details you give are stored in Google Forms and a private Google Sheet. I use them only to improve ClaimCheck and to contact you if you have agreed to be contacted. I do not sell or share this information. I will quote your feedback, anonymously, only if you said yes to that on the form.
 
-### 5. Paid plans (when available)
-If a paid Pro plan is offered, payments are handled by a third-party payment provider. This app does not store your card details. Before any paid plan launches, this policy will be updated to describe how the AI step handles your documents.
+### 5. Pro access, tips and payments
+- Tips and Pro purchases are processed through Buy Me a Coffee and its payment partner. This app never sees or stores your card details.
+- When you buy Pro, I receive your name and email from Buy Me a Coffee so that I can send you an access code. I use them only for that and to contact you about ClaimCheck.
+- A Pro access code works for 6 weeks from the date I send it. The code and its end date are kept in the app's private settings. The app does not record which documents you analyze.
+- Before real client matters are supported, the AI step will move to a paid service whose terms say inputs are not used for training, and this policy will be updated.
 
 ### 6. Third parties
-ClaimCheck relies on Streamlit (hosting), Google (Gemini API and Google Forms) and, later, a payment provider. Their own privacy policies apply to the data they handle.
+ClaimCheck relies on Streamlit (hosting), Google (Gemini API and Google Forms) and Buy Me a Coffee (tips and Pro purchases). Their own privacy policies apply to the data they handle.
 
 ### 7. Your choices
-You can ask me to delete your feedback-form details at any time by email. If you uploaded something confidential by mistake, tell me at once so I can help you with next steps.
+You can ask me to delete your feedback-form and purchase details at any time by email. If you uploaded something confidential by mistake, tell me at once so I can help you with next steps.
 
 ### 8. Accuracy and responsibility
 Results can be wrong or incomplete, especially AI-generated summaries. Always check them against the original document. ClaimCheck is provided "as is" without warranty, and you are responsible for your own legal and filing decisions.
@@ -300,7 +427,22 @@ I may update this policy as the tool changes. The date at the top shows the late
 ### 10. Contact
 Questions or deletion requests: vishnuvmenon44@gmail.com
 """)
-    st.link_button("💬 Give feedback (2 minutes)", FEEDBACK_URL_PRIVACY)
+
+# =====================================================================
+# SUPPORT SECTION (shown under every tab)
+# =====================================================================
+st.markdown(
+    "<div class='support'><h3>Did ClaimCheck save you time?</h3>"
+    "<p>I'm a patent engineer building this on my own, and it is free while in beta. "
+    "A tip of any amount (a suggested &#36;3) pays for the AI and keeps the tool improving. "
+    "If you need whole documents summarized, Pro covers 6 weeks for &#36;3.</p></div>",
+    unsafe_allow_html=True,
+)
+b1, b2 = st.columns(2)
+with b1:
+    st.link_button("Leave a tip, any amount", SUPPORT_URL, use_container_width=True)
+with b2:
+    st.link_button("Get Pro: 6 weeks for $3", PRO_URL, use_container_width=True)
 
 st.markdown("<div class='footer'>ClaimCheck is a drafting aid, not legal advice. "
             "Always review results yourself.</div>", unsafe_allow_html=True)
